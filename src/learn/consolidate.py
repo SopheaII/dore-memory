@@ -56,6 +56,15 @@ def is_block(message: str) -> bool:
         or len(message) > MAX_MESSAGE_CHARS or len(_SPLIT.split(typed)) > MAX_PER_MESSAGE
 
 
+def to_queue(message: str) -> list[str]:
+    """What of one message waits for Haiku: the message whole if it is a block, else the sentences the user typed;
+    nothing for text Claude Code writes as a user message (task notifications, command output, a compaction summary)."""
+    typed, pasted = message_parts(message)
+    if not pasted and (not typed or typed.startswith("<") or COMPACT_SUMMARY.match(typed)):
+        return []
+    return [message[:RAW_CHARS].strip()] if is_block(message) else sentences(typed)
+
+
 def block_of(n: int, message: str) -> Block:
     typed, pasted = message_parts(message)
     if pasted:

@@ -616,9 +616,8 @@ def queue_message(store: MemoryStore, msg: str, project: str, echo: str = "", se
     """Haiku learner: keep the message's sentences (a long message whole) in raw memory, where they wait for the
     next batch (`integrations.learner`). Nothing is judged here: no model, ~0.1 ms. The same sentence again, once it
     became a note, counts as said again at once."""
-    from dore.learn.consolidate import RAW_CHARS, is_block, sentences
-    said = [msg[:RAW_CHARS].strip()] if is_block(msg) else sentences(msg)  # a long message is judged whole
-    ids = episodes.add(store, not_echoed(said, echo), project, session)
+    from dore.learn.consolidate import to_queue
+    ids = episodes.add(store, not_echoed(to_queue(msg), echo), project, session)
     for eid in ids if count_repeats else ():  # the word rules count exact repeats when they run too
         row = store.db.execute("SELECT note_id FROM episodes WHERE id=?", (eid,)).fetchone()
         if row and row[0]:

@@ -1,6 +1,6 @@
 """Consolidation by a batched judge (`learn.judge`, `learn.consolidate`), with a fake judge: no tokens."""
 
-from dore.learn.consolidate import Said, consolidate, sentences
+from dore.learn.consolidate import Said, consolidate, sentences, to_queue
 from dore.learn.judge import CONFIRM, SYSTEM, Item, Recorded, confirm_updates, grounded, parse
 from dore.memory import MemoryStore
 from dore.memory.embed import HashEmbedder
@@ -24,6 +24,15 @@ def store(tmp_path):
 def test_shape_filter_keeps_statements_not_questions_code_or_one_word_replies():
     msg = "yes\nok do it\nThe api runs on port 8080. Can you check the logs?\nfoo = bar(x) {y}; z[0] = 1"
     assert sentences(msg) == ["ok do it", "The api runs on port 8080."]
+
+
+def test_text_claude_code_writes_as_a_user_message_is_not_queued():
+    notice = ("<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<result>Per-guest caching is "
+              "removed on both sides. The frontend build also passes.</result>\n</task-notification>")
+    assert to_queue(notice) == []
+    assert to_queue("This session is being continued from a previous conversation. The api runs on port 8080.") == []
+    assert to_queue("<command-name>/model</command-name>") == []
+    assert to_queue(notice + "\nThe api runs on port 8080.") == ["The api runs on port 8080."]
 
 
 def test_answer_lines_with_unknown_ids_or_lines_are_dropped():
