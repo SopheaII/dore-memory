@@ -1,6 +1,6 @@
 # dore agent guide
 
-dore is a local memory for Claude Code and other coding agents that keeps learning from everyday use without training: every fact and correction is a note in fast memory (SQLite + FAISS), learned at once by local word rules in the hooks and checked by a small Haiku batch at session ends (always on, the user's choice 2026-11-27; ~6k tokens a day). Project facts stay in their project; facts about the user and organisation are general. It is used only through coding agents (Claude Code, opencode, MCP clients): dore's own local-model chat and web chat were removed on 2026-11-26. Roadmap: below; known weaknesses: the rule files. Sources of borrowed ideas: `REFERENCES.md` (add new ones; mark unverified ones ⚠️).
+dore is a local memory for Claude Code and other coding agents that keeps learning from everyday use without training: every fact and correction is a note in fast memory (SQLite + FAISS), learned at once by local word rules in the hooks and checked by a small Haiku batch at session ends (always on, the user's choice 2026-11-27; ~9k tokens a day, estimate). Project facts stay in their project; facts about the user and organisation are general. It is used only through coding agents (Claude Code, opencode, MCP clients): dore's own local-model chat and web chat were removed on 2026-11-26. Roadmap: below; known weaknesses: the rule files. Sources of borrowed ideas: `REFERENCES.md` (add new ones; mark unverified ones ⚠️).
 
 ## Rules (do not break)
 
@@ -61,7 +61,12 @@ Success = `bench stream`: correct up, stale/leak/junk/repeat mistakes down, toke
    ~1.5k tokens per batch of 30. Done 2026-11-27: any instruction is a hidden rule line, repeats matched after the
    call against one line per saved rule (`consolidate.refine`; the most repeated real rule proven across sessions, task junk on the
    card 0; a repeat with a new detail stays its own rule, linked, one card line per family). Left: port `eval.stream`/`conversation`/`rules` to recorded Haiku answers, then
-   keep the word rules only as the stand-in until a batch runs; promotion of a rule said in 2+ projects to general.
+   keep the word rules only as the stand-in until a batch runs.
+   Done 2026-12-21: every new note gets a second Haiku question that sees the project and the messages around it
+   (`judge.review_notes`): what kind of thing was said (person, team, habit, order for now, project) and whether the
+   note means what the user said; general only when both looks agree. A rule asked for again in a second project, in
+   any words, becomes general (`consolidate.refine`). Left: Haiku finding saved rules that contradict each other,
+   and checking the notes saved before this.
 4. Scope redesign (plan: [scope-redesign](.agents/plans/scope-redesign.md), 2026-11-26): a project is its git repo
    (worktrees and subfolders share it), not its folder name; scope belongs to what a fact is about, not its wording;
    updates stay in their level; levels user / workspace / repo / home, most specific wins; promotion by evidence

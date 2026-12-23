@@ -806,9 +806,8 @@ def consolidate(store: MemoryStore, limit: int = 64, learn: str = "rules", wait:
     (`integrations.learner`), never while idle; the word rules don't run."""
     if learn == "haiku":
         from dore.integrations import learner
-        for _ in range(learner.END_BATCHES if wait else 0):
-            if learner.run_once(store, ended=True) is None:
-                break
+        if wait:
+            learner.run_at_end(store)
         return {}
     embedded = episodes.embed_pending(store, limit)
     remarked = remark_instructions(store, limit)

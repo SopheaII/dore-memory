@@ -8,15 +8,21 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from dore.eval.cases import DEV, HELDOUT, UPDATES
+from dore.eval.cases import (CONTEXT_DEV, CONTEXT_HELDOUT, DEV, HELDOUT, REVIEW_DEV, REVIEW_HELDOUT, SCOPE_DEV,
+                             SCOPE_HELDOUT, UPDATES)
 
 ANSWERS = Path(__file__).with_name("judge_answers.json")  # made-up sentences only: safe to commit
 REAL_ANSWERS = Path("data/eval/judge_real.json")          # private, git-ignored
 REAL_LABELS = [Path("data/eval/real_labels.json"), Path("data/eval/real_labels_fresh.json")]
+
+
+CALLS = 4  # Haiku calls at the same time
 
 
 def _store(embedder):
@@ -36,10 +42,11 @@ def score_messages(cases, embedder, ask, usage: list) -> dict:
         lines += [(k, Said(t, "proj", f"s{k}", 0.0)) for t in sentences(text)]
     stores = {k: _store(embedder) for k in range(len(cases))}
     got: dict[int, list] = {k: [] for k in range(len(cases))}
-    for start in range(0, len(lines), BATCH):
-        part = lines[start:start + BATCH]
-        items = [Item(n, said.text) for n, (_, said) in enumerate(part, 1)]
-        verdicts, u = judge(items, ask)
+    parts = [lines[i:i + BATCH] for i in range(0, len(lines), BATCH)]
+    asked = [[Item(n, said.text, project="proj") for n, (_, said) in enumerate(part, 1)] for part in parts]
+    with ThreadPoolExecutor(CALLS) as pool:
+        judged = list(pool.map(lambda items: judge(items, ask), asked))
+    for part, items, (verdicts, u) in zip(parts, asked, judged):
         usage.append(u)
         st = apply(lambda n: stores[part[n - 1][0]], items, [said for _, said in part], verdicts)
         for n, ids in st["lines"].items():
@@ -92,6 +99,47 @@ def score_updates(embedder, ask, usage: list) -> dict:
     return {"ok": ok, "n": len(UPDATES), "unstored": unstored, "fails": fails}
 
 
+def score_context(cases, ask, usage: list) -> dict:
+    """Scope and meaning of notes that need the project and the messages around them, by the first answer alone and
+    after the review question. A sentence Haiku skipped has no note: counted apart."""
+    from dore.learn.judge import Item, batch_text, judge, parse
+    items = [Item(n, text, project=project, before=before) for n, (project, before, text, _, _) in enumerate(cases, 1)]
+    after, u = judge(items, ask)
+    usage.append(u)
+    first = parse(ask(batch_text(items))[0], items)
+    out = {"n": len(cases), "fails": []}
+    for name, verdicts in (("first", first), ("reviewed", after)):
+        s = out[name] = {"notes": 0, "scope": 0, "meaning": 0}
+        for n, (_, _, text, scope, must) in enumerate(cases, 1):
+            notes = [v for v in verdicts.get(n, []) if v.action in ("fact", "rule")]
+            if not notes:
+                continue
+            scoped = all((v.scope == "user") == (scope == "general") for v in notes)
+            meant = any(re.search(must, v.text) for v in notes)
+            s["notes"] += 1
+            s["scope"] += scoped
+            s["meaning"] += meant
+            if name == "reviewed" and not (scoped and meant):
+                out["fails"].append((text, [(v.scope, v.text) for v in notes]))
+    return out
+
+
+def score_review(notes_cases, scope_cases, ask, usage: list) -> tuple[int, int, list]:
+    """Notes given as already written and general: wrong meanings put right, and orders for now told from habits."""
+    from dore.learn.judge import Item, Verdict, review_notes
+
+    def run(rows):  # (project, before, message, note)
+        items = [Item(n, r[2], project=r[0], before=r[1]) for n, r in enumerate(rows, 1)]
+        out, u = review_notes({n: [Verdict(n, "rule", "user", r[3])] for n, r in enumerate(rows, 1)}, items, ask)
+        usage.append(u)
+        return [out[n][0] for n in range(1, len(rows) + 1)]
+    meant = run([("proj", [], text, note) for text, note, _ in notes_cases])
+    scoped = run([c[:4] for c in scope_cases])
+    fails = [(c[0], v.text) for c, v in zip(notes_cases, meant) if not re.search(c[2], v.text)]
+    wrong = [(c[2], v.scope) for c, v in zip(scope_cases, scoped) if (v.scope == "user") != (c[4] == "general")]
+    return len(notes_cases) - len(fails), len(scope_cases) - len(wrong), fails + wrong
+
+
 def main(argv: list[str] | None = None):
     argv = sys.argv[1:] if argv is None else argv
     from dore.config import Config
@@ -116,6 +164,20 @@ def main(argv: list[str] | None = None):
     u = score_updates(emb, ask, usage)
     print(f"\n| Check | Result |\n|---|---|\n| Updates (replace or keep both, right) | {u['ok']}/{u['n']} "
           f"(old note not stored: {u['unstored']}) |")
+    print("\n| Notes that need context | Made | Right scope: first answer -> reviewed | Right meaning: first -> reviewed |\n"
+          "|---|---|---|---|")
+    for name, cases in (("DEV", CONTEXT_DEV), ("HELDOUT", CONTEXT_HELDOUT)):
+        c = score_context(cases, ask, usage)
+        a, b = c["first"], c["reviewed"]
+        print(f"| {name} | {b['notes']}/{c['n']} | {a['scope']} -> {b['scope']} | {a['meaning']} -> {b['meaning']} |")
+        for text, got in c["fails"]:
+            print(f"context {name}: {text[:70]!r} -> {got}")
+    print("\n| Review question alone | Meaning right | Order for now or habit, right |\n|---|---|---|")
+    for name, a, b in (("DEV", REVIEW_DEV, SCOPE_DEV), ("HELDOUT", REVIEW_HELDOUT, SCOPE_HELDOUT)):
+        meaning, scope, fails = score_review(a, b, ask, usage)
+        print(f"| {name} | {meaning}/{len(a)} | {scope}/{len(b)} |")
+        for f in fails:
+            print(f"review {name}:", f)
     calls = [x for x in usage if not x.get("recorded")]
     print(f"\nHaiku calls this run: {len(calls)}, tokens in {sum(x['input'] for x in calls)}, "
           f"out {sum(x['output'] for x in calls)}, ${sum(x['usd'] for x in calls):.4f}")

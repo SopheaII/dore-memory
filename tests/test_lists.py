@@ -5,7 +5,7 @@ import pytest
 from dore.integrations import hooks
 from dore.learn import grammar
 from dore.learn.consolidate import Said, block_of, consolidate, is_block
-from dore.learn.judge import BLOCK_SYSTEM, Block, _numbers, block_text, parse_blocks
+from dore.learn.judge import BLOCK_SYSTEM, REVIEW, Block, _numbers, block_text, parse_blocks
 from dore.learn.statements import list_group
 from dore.memory import MemoryStore
 from dore.memory.embed import HashEmbedder
@@ -136,7 +136,7 @@ def test_blocks_and_sentences_in_one_batch_keep_their_line_numbers(tmp_path):
              Said(pasted("a: 1\nb: 2"), "shop", "s1", 1.0)]
     fake = Fake("2 group project: Settings | lines: 1-2\n1 fact project: The staging API runs on port 8443.")
     stats = consolidate(s, batch, fake)
-    assert len(fake.asked) == 1 and "[2] pasted" in fake.asked[0][1]  # one call; the block after the sentence
+    assert [q for q, _ in fake.asked if q != REVIEW] == [fake.asked[0][0]] and "[2] pasted" in fake.asked[0][1]  # one call; the block after the sentence
     assert len(stats["lines"][1]) == 1 and len(stats["lines"][2]) == 3
 
 

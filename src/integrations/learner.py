@@ -14,7 +14,8 @@ from dore.learn.judge import ClaudeCLI, JudgeError
 JUDGED = "haiku-1"        # an episode judged by Haiku (`episodes.judged`)
 DUE_SENTENCES = BATCH     # at a session end, a batch is due when full (real replay: one call per session, 134 calls) ...
 DUE_AGE = 3 * 3600.0      # ... or when the oldest has waited 3 hours (real history: 46 calls, 90% judged within 22 h)
-END_BATCHES = 3           # batches run at one session end (~9 s each; SessionEnd allows 60 s)
+END_BATCHES = 3           # batches run at one session end, as many as fit in END_SECONDS (~10-40 s each)
+END_SECONDS = 45.0        # the hook client waits 50 s, then would run the same work a second time
 DAILY_TOKENS = 50_000     # cap on Haiku tokens a day (a normal day uses ~5k)
 FIRST_WAIT, MAX_WAIT = 1800.0, 86400.0  # back-off after a failed call: 30 min, doubling, at most a day
 _RUNNING = threading.Lock()
@@ -83,6 +84,18 @@ def run_once(store, ask=None, ended: bool = False) -> dict | None:
         return stats
     finally:
         _RUNNING.release()
+
+
+def run_at_end(store, ask=None, clock=time.monotonic) -> int:
+    """Batches at a session end: another one only if one as long as the longest so far still fits. Returns how many
+    ran; the rest waits for the next session end."""
+    start, longest, n = clock(), 0.0, 0
+    while n < END_BATCHES and clock() - start + longest <= END_SECONDS:
+        t = clock()
+        if run_once(store, ask, ended=True) is None:
+            break
+        longest, n = max(longest, clock() - t), n + 1
+    return n
 
 
 def settle(store, judged: dict[int, list[int]]) -> int:

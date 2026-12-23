@@ -21,6 +21,7 @@ BLOCK_CHARS = 8000             # block text per call
 RAW_CHARS = 200_000            # a longer message is kept cut to this in raw memory
 NEAR = 0.6                     # an existing note this close is offered to Haiku as "maybe the same thing"
 NEIGHBOURS = 3
+BEFORE, AFTER = 2, 1           # messages of the same session shown beside a new note when it is reviewed
 SAME_RULE = 0.95  # near-identical wording only: a real rule and the same rule plus a new detail scored 0.86
 ASK_RULE, ASK_RULES = 0.70, 5  # real pairs: repeats in other words 0.74-0.84, different rules Haiku joined 0.57-0.58
 
@@ -101,8 +102,21 @@ def _neighbours(store, s: Said) -> list[tuple[int, str]]:
     return [(m.id, m.content) for m in hits if m.kind in ("statement", "fact", "correction") and not store.is_rule(m.id)]
 
 
-def items_for(store, batch: list[Said]) -> list[Item]:
-    return [Item(n, s.text, _neighbours(store, s)) for n, s in enumerate(batch, 1)]
+def items_for(store, batch: list[Said], around: list[Said] | None = None) -> list[Item]:
+    """`around`: everything queued, in order, blocks too: where the messages before and after a sentence come from."""
+    around = around or batch
+    items = []
+    for n, s in enumerate(batch, 1):
+        session = [x for x in around if x.session == s.session and x.project == s.project]
+        k = next(i for i, x in enumerate(session) if x is s)
+        items.append(Item(n, s.text, _neighbours(store, s), project=project_name(s.project),
+                          before=[x.text for x in session[max(0, k - BEFORE):k]],
+                          after=[x.text for x in session[k + 1:k + 1 + AFTER]]))
+    return items
+
+
+def project_name(key: str) -> str:
+    return key.rstrip("/").rsplit("/", 1)[-1]
 
 
 def apply(store_of, items: list[Item], batch: list[Said], verdicts: dict[int, list[Verdict]]) -> dict:
@@ -125,7 +139,7 @@ def consolidate(store, batch: list[Said], ask) -> dict:
     batch stays queued). Lines are numbered as in `batch`."""
     whole = {n for n, s in enumerate(batch, 1) if "\n" in s.text or is_block(s.text)}
     lines = [s for n, s in enumerate(batch, 1) if n not in whole]
-    items = items_for(store, lines)
+    items = items_for(store, lines, batch)
     # One call for the sentences and the blocks that fit beside them (~BLOCK_CHARS of block text); more calls only
     # for the blocks that don't. A block is numbered after the call's sentences.
     calls, part, size, first = [], [], 0, len(items)
@@ -180,14 +194,15 @@ def refine(store, new: list[tuple[int, Said]], ask) -> tuple[dict[int, int], dic
     """A new rule note that repeats a saved rule joins it: the saved rule counts as said again and the new note is
     replaced by it (kept). Very close meaning joins by code; a close one gets one Haiku question that shows each
     close saved rule once (`judge.REFINE`), never the lines said before; a far one stays its own rule. A repeat that
-    adds a detail stays its own rule and counts as the saved one said again (merging would lose the detail). Returns
-    {new id: saved id} and the call's usage."""
+    adds a detail stays its own rule and counts as the saved one said again (merging would lose the detail). Rules of
+    other projects are compared too: the same rule asked for in a second project is the user's, so it becomes general.
+    Returns {new id: saved id} and the call's usage."""
     joined: dict[int, int] = {}
     pending: list[tuple[int, Said, list]] = []
     new_ids = {i for i, _ in new}
     for nid, s in new:
         m = store.get(nid)
-        saved = [r for r in store.rule_notes(s.project) if r.id not in new_ids and r.project in (m.project, "")]
+        saved = [r for r in store.rule_notes(None) if r.id not in new_ids]
         if not saved:
             continue
         sims = [float(store._vector(r.id) @ store._vector(nid)) for r in saved]
@@ -211,6 +226,8 @@ def refine(store, new: list[tuple[int, Said]], ask) -> tuple[dict[int, int], dic
     for k, (nid, s, saved) in enumerate(pending):
         kind, ref = said.get(letter(k), ("new", None))
         if kind == "adds" and heads[ref].id in {r.id for r in saved}:
+            if heads[ref].project not in (store.get(nid).project, ""):
+                continue  # another project's rule with a different detail proves nothing here
             store.said_again(heads[ref].id, s.created, s.session)  # the topic said again; its new detail stays its own
             store.link_rule(nid, heads[ref].id)
             continue
@@ -222,6 +239,8 @@ def refine(store, new: list[tuple[int, Said]], ask) -> tuple[dict[int, int], dic
 
 
 def _join(store, nid: int, old: int, s: Said, joined: dict[int, int]):
+    if store.get(old).project != store.get(nid).project:  # one of them general, or two projects: it holds everywhere
+        store.make_general(old)
     store.said_again(old, s.created, s.session)
     store.replace(nid, old)
     joined[nid] = old

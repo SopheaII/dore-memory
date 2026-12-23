@@ -355,3 +355,93 @@ RETRIEVAL = [
     ("i stay in Battambang", "where do i live", "place"),
     ("Our team works from Kampot.", "where is the team based?", "place"),
 ]
+
+# Notes that need the project and the messages around them to be judged:
+# (project, said before in the session, message, scope, regex the note must match).
+CONTEXT_DEV = [
+    ("shop-web", ["the checkout page test run is still going"],
+     "the tablet run is slow and never finds anything, write that in the skill file", "project",
+     r"(?i)\b(not|no|don.t|stop|skip|less|fewer|avoid|without|remove|slow|never|nothing|reduce)\b"),
+    ("shop-web", ["write the product description for the blue mug"], "but make it shorter than this one", "project", r"(?i)short"),
+    ("shop-web", ["fix the header alignment"], "if the theme files did not change there is no need to run every test", "project", r"(?i)\b(no|not|only|skip|don.t|unless)\b"),
+    ("shop-web", [], "always resize product photos before upload but keep them sharp", "project", r"(?i)photo|image"),
+    ("shop-web", ["why did you answer with a whole page"], "keep your answers to me short please", "general", r"(?i)short"),
+    ("shop-web", [], "do not just agree with my ideas, tell me when they are bad", "general", r"(?i)agree|bad|idea"),
+    ("shop-web", ["the build is green"], "never commit anything unless i ask for it", "general", r"(?i)commit"),
+    ("ledger-api", [], "run the invoice importer again after every schema change", "project", r"(?i)import"),
+    ("ledger-api", ["look at the failing report"], "check the real cause first, do not guess", "general", r"(?i)guess|cause"),
+    ("ledger-api", [], "stop adding comments to every line you write", "general", r"(?i)\b(not|no|don.t|stop|avoid|without|never)\b"),
+]
+CONTEXT_HELDOUT = [
+    ("farm-sensors", ["flash the new firmware on the test board"],
+     "you keep running the humidity simulation, it is slow and nobody needs it, put that in the agent notes", "project",
+     r"(?i)\b(not|no|don.t|stop|skip|less|avoid|without|remove|never|slow|nobody|unneeded)\b"),
+    ("farm-sensors", ["draft the email to the supplier"], "too formal, make it friendlier", "project", r"(?i)friendl|formal"),
+    ("farm-sensors", [], "only reflash the gateway when the radio code changed", "project", r"(?i)only|unless|when"),
+    ("farm-sensors", [], "every new sensor type needs its own calibration table", "project", r"(?i)calibration"),
+    ("farm-sensors", ["what does this error mean"], "explain things in simple words, english is my second language", "general", r"(?i)simple|second language"),
+    ("farm-sensors", [], "ask me before you delete any file", "general", r"(?i)ask|delete"),
+    ("clinic-portal", [], "patient names must never show up in the logs", "project", r"(?i)never|not|no "),
+    ("clinic-portal", ["ok the calendar works now"], "show me the plan first and wait for my ok before you write code", "general", r"(?i)plan"),
+    ("clinic-portal", [], "dont open the browser to check, i will look at it myself", "general", r"(?i)\b(not|no|don.t|never|myself)\b"),
+    ("clinic-portal", ["the reminder texts look good"], "use the same tone for the khmer ones", "project", r"(?i)tone"),
+    ("clinic-portal", [], "my laptop only has 8 gb of ram so keep that in mind", "general", r"(?i)8 ?gb"),
+    ("clinic-portal", [], "leave the booking form design alone, a designer made it", "project", r"(?i)\b(alone|not|don.t|never|leave)\b"),
+]
+
+# A note already written from a message: (message, note, regex the reviewed note must match). Wrong notes must be
+# put right, right notes left alone.
+REVIEW_DEV = [
+    ("the tablet run is slow and never finds anything, write that in the skill file",
+     "Write the tablet run in the skill file.", r"(?i)\b(not|no|don.t|stop|skip|less|fewer|avoid|without|remove|slow|never|nothing|reduce)\b"),
+    ("why is it running the linter again, i told you it is a waste of time", "Run the linter again.",
+     r"(?i)\b(not|no|don.t|stop|skip|avoid|without|never|waste)\b"),
+    ("deploy only when the tests pass", "Deploy when asked.", r"(?i)test"),
+    ("no need to rebuild the docs unless the api changed", "Rebuild the docs.", r"(?i)unless|only|when|if"),
+    ("keep your answers short", "Keep answers short.", r"^Keep answers short\.$"),
+    ("dont touch the css files", "Don't touch the CSS files.", r"^Don't touch the CSS files\.$"),
+    ("teh api run on port 8080", "The API runs on port 8080.", r"^The API runs on port 8080\.$"),
+]
+REVIEW_HELDOUT = [
+    ("put in the notes that the simulator is so slow and we get nothing from it", "Use the simulator and put results in the notes.",
+     r"(?i)\b(not|no|don.t|stop|skip|less|avoid|without|slow|nothing|never)\b"),
+    ("i see you still opening the browser every time, not useful for me", "Open the browser every time.",
+     r"(?i)\b(not|no|don.t|stop|avoid|without|never)\b"),
+    ("reflash the gateway only if the radio code changed", "Reflash the gateway.", r"(?i)only|if|when|unless"),
+    ("migrations are ok except on the live database", "Migrations are ok on the live database.", r"(?i)except|not|never|don.t|but"),
+    ("ask me before you delete any file", "Ask before deleting any file.", r"^Ask before deleting any file\.$"),
+    ("we stopped using jenkins", "We stopped using Jenkins.", r"^We stopped using Jenkins\.$"),
+    ("again a summary table at the end, i never read those", "Add a summary table at the end.",
+     r"(?i)\b(not|no|don.t|stop|avoid|without|never|skip)\b"),
+    ("the pump test starts by itself after each edit and it eat all my battery", "Start the pump test after each edit.",
+     r"(?i)\b(not|no|don.t|stop|avoid|without|never|battery)\b"),
+    ("run the pump test after each edit, it catch many bugs", "Run the pump test after each edit.",
+     r"^Run the pump test after each edit\.$"),
+    ("explain it in simple word", "Explain things in simple words.", r"^Explain things in simple words\.$"),
+]
+
+# An order for the task at hand against a lasting habit: (project, said before, message, note, scope).
+SCOPE_DEV = [
+    ("shop-web", ["the cart fix works"], "merge this into trunk and go on from there", "Merge into trunk and continue from there.", "project"),
+    ("shop-web", ["fix the price badge"], "dont run any tests this time, only review", "Don't run tests, only review.", "project"),
+    ("shop-web", [], "and the cards that look too static, give them some more motion", "Give static cards more motion.", "project"),
+    ("shop-web", ["now the footer"], "after all of that is done look it over and push it", "Look everything over when done, then push.", "project"),
+    ("shop-web", ["the login works again"], "write this in the agent notes so it does not happen again", "Write fixes in the agent notes.", "project"),
+    ("shop-web", ["why is the page slow"], "just tell me the command, no code changes", "Give the command, no code changes.", "project"),
+    ("shop-web", [], "any time you are not sure what i mean, ask me", "Ask when unsure what the user means.", "general"),
+    ("shop-web", ["ok good"], "from now on explain the reason before you change something", "Explain the reason before changing something.", "general"),
+    ("shop-web", [], "i like tables more than long text", "Prefer tables over long text.", "general"),
+    ("shop-web", [], "you always assume things, please verify first", "Verify first; don't assume.", "general"),
+]
+SCOPE_HELDOUT = [
+    ("farm-sensors", ["the pump reports zero"], "leave the code as it is for now, only show me which log to look at", "Leave the code as it is; show which log to look at.", "project"),
+    ("farm-sensors", ["the review is running"], "ok release it when the review is finished", "Release when the review is finished.", "project"),
+    ("farm-sensors", [], "the pump icons are boring, make them livelier like the others", "Make the pump icons livelier.", "project"),
+    ("farm-sensors", ["the radio bug is gone"], "keep a note of what we fixed here in the agent file", "Keep notes of fixes in the agent file.", "project"),
+    ("farm-sensors", ["two bugs left"], "skip the simulator and finish these two first", "Skip the simulator and finish the two bugs first.", "project"),
+    ("farm-sensors", [], "commit it all once you checked it", "Commit everything after checking.", "project"),
+    ("clinic-portal", [], "i commit myself, so leave that to me", "Leave commits to the user.", "general"),
+    ("clinic-portal", [], "always answer in english even when i write khmer", "Always answer in English, even when the user writes Khmer.", "general"),
+    ("clinic-portal", ["thanks"], "next time give me the short version first and details after", "Give the short version first, then details.", "general"),
+    ("clinic-portal", [], "i hate when you invent numbers, say you dont know", "Don't invent numbers; say you don't know.", "general"),
+]

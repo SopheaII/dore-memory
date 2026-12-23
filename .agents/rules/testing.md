@@ -41,3 +41,4 @@ Baselines (2026-11-25, after the grammar gate). A change must not lower "correct
 - **Generalisation discipline** (`src/eval/cases.py`): design on DEV, judge on HELDOUT and real prompts. Add new DEV cases in your own wording before fixing a pattern; never add HELDOUT or real sentences to a rule. A rule that lifts DEV but not HELDOUT learned the wording, not the meaning. Once real prompts were used for error analysis, label a fresh unseen sample for the honest number (`data/eval/`, git-ignored, private: report counts only, never quote them in commits or public files).
 
 | Haiku consolidation | `.venv/bin/python -m dore.eval.consolidation` (recorded answers, 0 tokens; `--live` asks for new ones, `--real` private) | ~10 s | `learn/judge.py`, `learn/consolidate.py` |
+| Haiku consolidation (2026-12-21, recorded) | DEV scope 57/65, junk 0/85; HELDOUT 38/46, junk 0/46; updates 32/35; review alone: meaning 7/7 and 10/10, order or habit 9/10 and 10/10 |

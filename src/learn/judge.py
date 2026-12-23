@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +64,9 @@ class Item:
     n: int
     text: str
     neighbours: list[tuple[int, str]] = field(default_factory=list)
+    project: str = ""
+    before: list[str] = field(default_factory=list)  # what the user said around it in the same session
+    after: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -178,6 +182,87 @@ def confirm_updates(verdicts: dict[int, list[Verdict]], items: list[Item], ask) 
     for k, (n, v) in enumerate(ups, 1):
         if said.get(k) != "no":
             v.action, v.ref = "fact", None
+    return verdicts, usage
+
+
+REVIEW = """You check notes made from a developer's messages to a coding assistant before they are saved. A note is \
+read months later, without the messages.
+
+Input, one note per block: "N: project <name>", what the user said before and after it in that session, the message \
+the note was made from ("said"), and the note.
+First check the meaning: if the assistant follows the note, does the user get what they asked for? A message that \
+complains about something the assistant does (it is slow, useless, still happening) wants it to stop; a note that \
+tells the assistant to do it is wrong, and so is a note that lost a "not", "only", "unless" or condition. Fix those, \
+in the user's words, adding nothing. Leave style, spelling and length alone.
+
+Then answer every note by its number with the one word for what kind of thing the user said, and a "fix" line only \
+under a note that is wrong; nothing else, no reasoning. For example:
+1 project
+2 habit
+2 fix: the corrected note
+3 now
+
+person: the user's own life, tastes, job, skills, own computer, phone or editor.
+team: true of their whole team or company, in all its projects.
+habit: how the user likes the assistant to work with them: how to explain, how long to answer, when to ask, check, \
+decide, commit, use helpers. It names nothing of the project, and would be just as welcome in another one.
+now: an order for the work going on, over once it is done (merge it, push after this, no tests this time, note \
+this down), or a wish about the one text being made ("before" shows which).
+project: about what is being built or what it is built with: its product, screens, design, content, images, files, \
+data, tests, devices, tools, packages, servers, clients, also said with "I" or "always".
+Between habit and now: habit when the user speaks of how the assistant behaves in general. Between habit and \
+project: project when the note names a thing that is built, tested or used there."""
+# Haiku sometimes leaves the number off a fix line, or puts a letter after it ("2: N fix: ...").
+_REVIEW_LINE = re.compile(r"^\s*(?:(\d+)\s*[:.)-]?)?\s*(?:N\s+)?(person|team|habit|now|project|fix)\b\s*:?\s*(.*?)\s*$", re.I)
+GENERAL = ("person", "team", "habit")  # kinds that hold in every project; "now" waits in its project for a repeat
+CONTEXT_CHARS = 200
+
+
+def _words(text: str) -> set[str]:
+    from dore.memory.rules import STOPWORDS
+    return set(re.findall(r"\w+", text.lower())) - STOPWORDS
+
+
+def review_notes(verdicts: dict[int, list[Verdict]], items: list[Item], ask) -> tuple[dict, dict | None]:
+    """Scope and meaning need the project and the messages around a sentence, so each new note gets one focused
+    question. Without an answer it stays in its project."""
+    of = {it.n: it for it in items}
+    notes = [(of[n], v) for n, vs in verdicts.items() for v in vs if v.action in ("fact", "rule")]
+    if not notes:
+        return verdicts, None
+    blocks = []
+    for k, (it, v) in enumerate(notes, 1):
+        around = [f"{name}: {' / '.join(_one_line(t)[:CONTEXT_CHARS] for t in said)}"
+                  for name, said in (("before", it.before), ("after", it.after)) if said]
+        blocks.append("\n".join([f"{k}: project {it.project or 'unknown'}", *around, f"said: {_one_line(it.text)}",
+                                 f"note: {_one_line(v.text)}"]))
+    answer, usage = ask("\n\n".join(blocks), REVIEW)
+    kind, fixes, k = {}, {}, 0
+    for m in filter(None, map(_REVIEW_LINE.match, answer.splitlines())):
+        k = int(m.group(1) or k)
+        if m.group(2).lower() == "fix":
+            fixes[k] = m.group(3).strip(" .<>")
+        else:
+            kind[k] = m.group(2).lower()
+    for k, (it, v) in enumerate(notes, 1):
+        # Two looks must agree: a wrong general note reaches every project, a missed one only waits for a repeat.
+        v.scope = "user" if v.scope == "user" and kind.get(k) in GENERAL else "project"
+        fixed = fixes.get(k, "")
+        if _words(fixed) & _words(it.text) and grounded(fixed, it.text):  # "none needed" is not a correction
+            v.text = fixed[:1].upper() + fixed[1:] + "."
+    return verdicts, usage
+
+
+def _checked(answer: str, items: list[Item], ask, usage: dict) -> tuple[dict[int, list[Verdict]], dict]:
+    """The batch's verdicts after the focused second questions, and the usage of all calls."""
+    verdicts, confirm = confirm_updates(parse(answer, items), items, ask)
+    verdicts, review = review_notes(verdicts, items, ask)
+    usage = dict(usage)
+    for more in filter(None, (confirm, review)):
+        for k in ("input", "output", "usd"):
+            usage[k] = usage.get(k, 0) + more.get(k, 0)
+        usage["calls"] = usage.get("calls", 1) + 1
+        usage["recorded"] = bool(usage.get("recorded")) and bool(more.get("recorded"))
     return verdicts, usage
 
 
@@ -334,8 +419,8 @@ def parse_blocks(answer: str, blocks: list[Block]) -> dict[int, list[BlockVerdic
 
 
 def judge_all(items: list[Item], blocks: list[Block], ask) -> tuple[dict, dict, dict]:
-    """Sentences and blocks in one call (each call costs ~1k tokens before its content), plus the confirming call when
-    a sentence proposed an update: (sentence verdicts, block verdicts, usage). Blocks are numbered after the
+    """Sentences and blocks in one call (each call costs ~1k tokens before its content), plus the focused
+    questions the sentences' verdicts need: (sentence verdicts, block verdicts, usage). Blocks are numbered after the
     sentences."""
     if not blocks:
         verdicts, usage = judge(items, ask)
@@ -348,12 +433,7 @@ def judge_all(items: list[Item], blocks: list[Block], ask) -> tuple[dict, dict, 
     blocks_said = parse_blocks(answer, blocks)
     if not blocks_said and not parse(answer, items):
         raise JudgeError("failed", "no verdict in the answer")
-    verdicts, more = confirm_updates(parse(answer, items), items, ask) if items else ({}, None)
-    usage = dict(usage)
-    if more:
-        for k in ("input", "output", "usd"):
-            usage[k] = usage.get(k, 0) + more.get(k, 0)
-        usage["calls"] = 2
+    verdicts, usage = _checked(answer, items, ask, usage) if items else ({}, dict(usage))
     usage.setdefault("ms", int((time.time() - t) * 1000))
     return verdicts, blocks_said, usage
 
@@ -404,7 +484,7 @@ class Recorded:
     """Answers kept in a JSON file by prompt, so a check runs again at 0 tokens; asks `inner` only for new ones."""
 
     def __init__(self, path: Path, inner=None):
-        self.path, self.inner = Path(path), inner
+        self.path, self.inner, self.lock = Path(path), inner, threading.Lock()
         self.d = json.loads(self.path.read_text()) if self.path.exists() else {}
 
     def __call__(self, prompt: str, system: str = SYSTEM) -> tuple[str, dict]:
@@ -414,22 +494,17 @@ class Recorded:
         if self.inner is None:
             raise JudgeError("missing", "no recorded answer")
         text, usage = self.inner(prompt, system)
-        self.d[key] = text
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.d, indent=0, ensure_ascii=False))
+        with self.lock:
+            self.d[key] = text
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.d, indent=0, ensure_ascii=False))
         return text, usage
 
 
 def judge(items: list[Item], ask) -> tuple[dict[int, list[Verdict]], dict]:
-    """One call for a batch, plus the confirming one when it proposed an update: (verdicts per line, usage)."""
+    """One call for a batch, plus the focused questions its answer needs: (verdicts per line, usage)."""
     t = time.time()
     answer, usage = ask(batch_text(items))
-    verdicts, more = confirm_updates(parse(answer, items), items, ask)
-    usage = dict(usage)
-    if more:
-        for k in ("input", "output", "usd"):
-            usage[k] = usage.get(k, 0) + more.get(k, 0)
-        usage["calls"] = 2
-        usage["recorded"] = bool(usage.get("recorded")) and bool(more.get("recorded"))
+    verdicts, usage = _checked(answer, items, ask, usage)
     usage.setdefault("ms", int((time.time() - t) * 1000))
     return verdicts, usage

@@ -648,14 +648,14 @@ class MemoryStore:
             row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return row[0] if row else None
 
-    def rule_notes(self, project: str) -> list[Memory]:
-        """Searchable verified rule notes of this project and general ones: an indexed lookup of rule notes only
-        (the rest of memory is not read)."""
+    def rule_notes(self, project: str | None) -> list[Memory]:
+        """Searchable verified rule notes of this project and general ones (None: of every project): an indexed
+        lookup of rule notes only (the rest of memory is not read)."""
         with self._lock:
             self._refresh()
             rows = self.db.execute(
-                f"SELECT {_COLS} FROM memories WHERE rule=1 AND project IN (?, '') AND trust='verified' "
-                f"AND {SEARCHABLE_SQL}", (project,)).fetchall()
+                f"SELECT {_COLS} FROM memories WHERE rule=1 AND (? IS NULL OR project IN (?, '')) "
+                f"AND trust='verified' AND {SEARCHABLE_SQL}", (project, project)).fetchall()
         return [_row(r) for r in rows]
 
     def get_many(self, ids: list[int]) -> dict[int, Memory]:
@@ -860,6 +860,11 @@ class MemoryStore:
             self.db.execute(f"UPDATE episodes SET scope=? WHERE scope IN ({q})", (new, *old))
             self.db.commit()
         return n
+
+    def make_general(self, mem_id: int):
+        with self._lock:
+            self.db.execute("UPDATE memories SET project='' WHERE id=?", (mem_id,))
+            self.db.commit()
 
     def link_rule(self, child: int, parent: int):
         with self._lock:

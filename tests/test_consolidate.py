@@ -1,20 +1,22 @@
 """Consolidation by a batched judge (`learn.judge`, `learn.consolidate`), with a fake judge: no tokens."""
 
 from dore.learn.consolidate import Said, consolidate, sentences, to_queue
-from dore.learn.judge import CONFIRM, SYSTEM, Item, Recorded, confirm_updates, grounded, parse
+from dore.learn.judge import (CONFIRM, REVIEW, SYSTEM, Item, Recorded, confirm_updates, grounded, parse,
+                              review_notes)
 from dore.memory import MemoryStore
 from dore.memory.embed import HashEmbedder
 
 
 class Fake:
-    """Answers the batch with `lines` (and the update check with `confirm`), recording what it was asked."""
+    """Answers the batch with `lines` (the update check with `confirm`, the note review with `review`), recording
+    what it was asked."""
 
-    def __init__(self, lines="", confirm=""):
-        self.lines, self.confirm, self.asked = lines, confirm, []
+    def __init__(self, lines="", confirm="", review=""):
+        self.lines, self.confirm, self.review, self.asked = lines, confirm, review, []
 
     def __call__(self, prompt, system=SYSTEM):
         self.asked.append((system, prompt))
-        return (self.confirm if system == CONFIRM else self.lines), {"input": 1, "output": 1, "usd": 0.0}
+        return {CONFIRM: self.confirm, REVIEW: self.review}.get(system, self.lines), {"input": 1, "output": 1, "usd": 0.0}
 
 
 def store(tmp_path):
@@ -54,10 +56,50 @@ def test_an_update_needs_a_second_no_or_both_notes_stay():
         assert v[1][0].action == kept
 
 
+def _reviewed(answer, text="stop running the slow device tests", note="Run the slow device tests."):
+    items = [Item(1, text, project="shop", before=["fix the menu"])]
+    ask = Fake(review=answer)
+    v, _ = review_notes(parse(f"1 rule user: {note}", items), items, ask)
+    return v[1][0], ask
+
+
+def test_the_review_sees_the_project_and_the_messages_around_and_sets_scope_and_meaning():
+    v, ask = _reviewed("1 project\n1 fix: Stop running the slow device tests")
+    assert "project shop\nbefore: fix the menu\nsaid: stop running" in ask.asked[0][1]
+    assert (v.scope, v.text) == ("project", "Stop running the slow device tests.")
+
+
+def test_a_review_answer_is_read_in_the_forms_haiku_gives():
+    for answer in ("1: N habit", "1 habit", "1. person\nfix: none needed"):
+        v, _ = _reviewed(answer)
+        assert (v.scope, v.text) == ("user", "Run the slow device tests.")
+    v, _ = _reviewed("1: N now\nN fix: Stop the slow device tests")
+    assert (v.scope, v.text) == ("project", "Stop the slow device tests.")
+
+
+def test_a_note_is_general_only_when_both_looks_say_so():
+    items = [Item(1, "keep the menu text short", project="shop")]
+    v, _ = review_notes(parse("1 rule project: Keep the menu text short.", items), items, Fake(review="1 habit"))
+    assert v[1][0].scope == "project"
+
+
+def test_an_unreviewed_note_stays_in_its_project_and_a_fix_invents_nothing():
+    assert _reviewed("")[0].scope == "project"
+    assert _reviewed("1 habit\n1 fix: Stop the slow tests on port 9000")[0].text == "Run the slow device tests."
+
+
+def test_context_is_the_same_sessions_messages_in_order(tmp_path):
+    from dore.learn.consolidate import items_for
+    batch = [Said("first of a", "host/me/shop", "a", 1.0), Said("said in b", "host/me/shop", "b", 1.0),
+             Said("second of a", "host/me/shop", "a", 1.0), Said("third of a", "host/me/shop", "a", 1.0)]
+    it = items_for(store(tmp_path), batch)[2]
+    assert (it.project, it.before, it.after) == ("shop", ["first of a"], ["third of a"])
+
+
 def test_facts_rules_and_scope(tmp_path):
     s = store(tmp_path)
     ask = Fake("1 fact project: The API runs on port 8080.\n2 rule user: Keep answers short. | when: answer | not:\n"
-               "3 skip")
+               "3 skip", review="1 project\n2 habit")
     st = consolidate(s, [Said("the api runs on port 8080", "shop", "a", 1.0),
                          Said("always keep your answers short", "shop", "a", 1.0),
                          Said("please fix the footer typo", "shop", "a", 1.0)], ask)
@@ -323,12 +365,12 @@ def test_a_failed_refine_call_keeps_each_rule(tmp_path, monkeypatch):
 
 
 def test_a_far_rule_is_not_asked_about_and_reasoning_is_not_an_answer(tmp_path):
-    from dore.learn.judge import parse_refine
+    from dore.learn.judge import REFINE, parse_refine
     s = store(tmp_path)
     _saved_rule(s)
     ask = Refining("1 rule user: Keep answers short. | when: answer | not:", "a G1")
     consolidate(s, [Said("keep your answers short", "shop", "b", 2.0)], ask)
-    assert len(s.rule_notes("shop")) == 2 and len(ask.asked) == 1  # not close: no refine call
+    assert len(s.rule_notes("shop")) == 2 and REFINE not in [q for q, _ in ask.asked]  # not close
     assert parse_refine("a: G1 same? No, a different action.\n\na new", 1, 1) == {}
     assert parse_refine("a G1", 1, 1) == {"a": ("saved", 0)}
 
@@ -357,3 +399,34 @@ def test_same_as_a_line_with_two_notes_is_the_closer_one(tmp_path):
                      Fake("1 rule project: Do not touch the billing-sync module.\n1 rule project: Check the numbers; do not guess.\n"
                           "2 same @1"))
     assert s.get(st["lines"][2][0]).content == "Check the numbers; do not guess."
+
+
+def test_the_same_rule_in_a_second_project_becomes_general(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    old = _saved_rule(s, monkeypatch)
+    assert old.project == "shop"
+    consolidate(s, [Said("no migrations from you please", "blog", "b", 2.0)],
+                Refining("1 rule user: No migrations from you. | when: migrate | not:", "a G1"))
+    assert s.get(old.id).project == "" and [r.id for r in s.rule_notes("third")] == [old.id]
+
+
+def test_a_different_detail_in_another_project_moves_nothing(tmp_path, monkeypatch):
+    s = store(tmp_path)
+    old = _saved_rule(s, monkeypatch)
+    consolidate(s, [Said("migrations only inside a transaction", "blog", "b", 2.0)],
+                Refining("1 rule user: Run migrations only inside a transaction. | when: migrate | not:",
+                         "a G1 adds: only inside a transaction"))
+    assert s.get(old.id).project == "shop" and s.get(old.id).times_seen == 1
+    assert [r.project for r in s.rule_notes("blog")] == ["blog"]
+
+
+def test_a_session_end_starts_no_batch_that_would_outlast_the_hook(monkeypatch):
+    from dore.integrations import learner
+    for seconds, ran in ((9, 3), (20, 2), (30, 1), (60, 1)):
+        now = [0.0]
+
+        def batch(store, ask, ended, seconds=seconds, now=now):
+            now[0] += seconds
+            return {}
+        monkeypatch.setattr(learner, "run_once", batch)
+        assert learner.run_at_end(None, clock=lambda now=now: now[0]) == ran

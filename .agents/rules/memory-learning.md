@@ -262,6 +262,22 @@ Measured 2026-11-25 (`dore.eval.learning`, `dore.eval.stream seeds 5`):
   note (it had counted as skip). Nothing is applied until every call of a batch has answered.
 - Haiku answers vary run to run (updates 29-35/35 across prompt versions): judge a prompt change on HELDOUT, more
   than one run when the difference is small.
+- **Every new note gets a second, focused question** (`judge.review_notes`, 2026-12-21): Haiku chose scope from the
+  sentence alone (no project, no messages around it), so orders and project wishes became general, and a complaint
+  ("X is slow and useless") became an instruction to do X. The review sees the project name, 2 messages before and 1
+  after, the sentence and the note; it names the kind of thing said (person / team / habit / now / project; the first
+  three are general) and may correct the meaning. General only when both looks agree: a wrong general note reaches
+  every project, a missed one waits for a repeat. No answer: project. Real rules (64, 3 runs): wrongly general 3/39
+  saved before -> 1/117, rightly general 8/9 -> 23/27. Checks: made-up wrong meanings put right 10/10 HELDOUT (the
+  prompt was changed once after seeing 2 of them; 3 fresh ones added then), order or habit 10/10. HELDOUT scope 39 ->
+  38/46 (company facts with no "our" kept in the project). Tried and dropped: asking for "the words that belong to
+  this project" (Haiku quotes the whole note, always "here"); "general|project" in the answer format (copied
+  literally); the review alone deciding scope (19/117 wrongly general). ~5-23 s and ~2-6k tokens a batch, most of it
+  output; a session end starts another batch only if it fits in 45 s (`learner.run_at_end`): the hook client gives up
+  at 50 s and would run the same work twice. Rules and facts from long blocks are not reviewed.
+- **The same rule in a second project becomes general** (`consolidate.refine`, 2026-12-21): new rules are compared
+  with the rules of every project; Haiku's "same" moves the saved rule to general, "adds a detail" across projects
+  changes nothing.
 - **A rule is any instruction about how to work or answer, lasting by evidence** (2026-11-27): Haiku keeps an
   instruction said inside a task request too, in the user's words, <= 60 chars (not what to build in the product); it
   stays hidden on trial until said again in another session. DEV facts 56/62 (59 before; the same batch asked twice

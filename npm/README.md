@@ -42,7 +42,7 @@ only the notes that match your message.
 | Where it runs | Sometimes a cloud service | On your computer; Haiku through your own `claude` login |
 
 At a session end, Haiku sorts what you typed (not Claude's replies) into facts, rules and noise, in one batch: about
-6k tokens a day (estimate), never while you work.
+9k tokens a day (estimate), never while you work.
 
 ## See it work in Claude Code
 
@@ -129,7 +129,8 @@ It also works with opencode and other MCP agents.
 - **Update:** a new value replaces the old one. The old note is hidden but kept, so the old value never comes back.
 - **Rules like habits:** a rule you repeat or Claude follows gets stronger and starts each session; unused ones fade.
 - **Haiku review:** at a session end, Haiku checks what you typed and pasted (not Claude's replies)
-  and keeps or merges notes, deleting the junk; a pasted list is kept whole, a log or error is dropped. Until it runs (or
+  and keeps or merges notes, deleting the junk; a second look decides whether a note is about you (every project) or
+  this project, and corrects a note that says the wrong thing; a pasted list is kept whole, a log or error is dropped. Until it runs (or
   when `claude` can't be reached), local word rules keep what you say.
 
 ## Privacy
@@ -139,7 +140,8 @@ It also works with opencode and other MCP agents.
 - **Sent to Claude Haiku** after a session, through your own `claude` login like any message you send Claude (it
   counts toward your Claude usage): what you typed since the last batch (not Claude's replies), anything you pasted
   (only its first 20 and last 5 lines when it is long; code and logs included), and a few saved notes and rules
-  close to it, so Haiku can tell a new fact from an update or a repeat.
+  close to it, so Haiku can tell a new fact from an update or a repeat, and the project's short name, so it can tell
+  a habit of yours from something about one project.
 - **Besides Haiku, the only thing dore sends:** once a day, one request for the public page
   `https://registry.npmjs.org/dore-memory/latest` to see the newest version number. It carries nothing about
   you or your memory; npm sees an ordinary request from your IP address. When there is a newer version, the
